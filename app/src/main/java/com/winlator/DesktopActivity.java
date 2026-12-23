@@ -12,11 +12,18 @@ import java.util.*;
 import com.winlator.container.Container;
 import com.winlator.container.ContainerManager;
 import com.winlator.core.AppUtils;
+import com.winlator.xenvironment.RootFS;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
+import java.io.*;
+import org.json.JSONObject;
 
 public class DesktopActivity extends Activity {
     DesktopView desktop;
     LinearLayout root, taskbar;
-    static final int PICK_ANDROID=40;
+    static final int PICK_ANDROID=40, PICK_EXE=41;
+    Uri pending;
     
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
@@ -24,6 +31,11 @@ public class DesktopActivity extends Activity {
         getWindow().setNavigationBarColor(Color.rgb(5,10,18));
         getWindow().getDecorView().setSystemUiVisibility(0);
         build();
+        handle(getIntent());
+    }
+    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);handle(i);}
+    void handle(Intent i){
+        if(i!=null&&Intent.ACTION_VIEW.equals(i.getAction())&&i.getData()!=null){pending=i.getData();i.setAction(Intent.ACTION_MAIN);install();}
     }
     int dp(float n){return (int)(n*getResources().getDisplayMetrics().density);}
     GradientDrawable bg(int color,int radius){
@@ -38,7 +50,7 @@ public class DesktopActivity extends Activity {
         root.addView(desktop,new LinearLayout.LayoutParams(-1,0,1));
         taskbar=new LinearLayout(this);taskbar.setGravity(Gravity.CENTER_VERTICAL);
         taskbar.setPadding(dp(7),dp(3),dp(7),dp(3));taskbar.setBackgroundColor(0xee101722);
-        Button start=taskButton("IG",22);taskbar.addView(start,new LinearLayout.LayoutParams(dp(48),dp(44)));
+        Button start=taskButton("▦",22);taskbar.addView(start,new LinearLayout.LayoutParams(dp(48),dp(44)));
         start.setOnClickListener(v->showStartMenu());
         TextView search=txt("⌕  Search apps",13);search.setGravity(Gravity.CENTER_VERTICAL);
         search.setPadding(dp(8),0,0,0);search.setBackgroundColor(0xff303b4b);
@@ -46,7 +58,7 @@ public class DesktopActivity extends Activity {
         search.setOnClickListener(v->showStartMenu());
         Button explorer=taskButton("📁",18);taskbar.addView(explorer);explorer.setOnClickListener(v->openItem("This PC"));
         Button browser=taskButton("🌐",18);taskbar.addView(browser);browser.setOnClickListener(v->openItem("About"));
-        Button apps=taskButton("▦",18);taskbar.addView(apps);apps.setOnClickListener(v->showStartMenu());
+        Button apps=taskButton("☰",18);taskbar.addView(apps);apps.setOnClickListener(v->showStartMenu());
         TextView clock=txt("4G  ▴  🔋\n"+new java.text.SimpleDateFormat("HH:mm",java.util.Locale.getDefault()).format(new Date()),10);
         clock.setGravity(Gravity.CENTER);clock.setPadding(dp(5),0,dp(4),0);taskbar.addView(clock,new LinearLayout.LayoutParams(dp(68),dp(44)));
         root.addView(taskbar,new LinearLayout.LayoutParams(-1,dp(49)));
@@ -61,7 +73,11 @@ public class DesktopActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Start").setItems(opts,(d,w)->openItem(opts[w])).show();
     }
     void openItem(String name){
-        if(name.equals("This PC")||name.equals("Install EXE / MSI")||name.equals("PC EXE")||name.equals("Downloads")){openFiles();return;}
+        if(name.equals("This PC")||name.equals("Downloads")){openFiles();return;}
+        if(name.equals("Install EXE / MSI")||name.equals("PC EXE")){
+            Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(i,PICK_EXE);return;
+        }
         if(name.equals("My Programs")){openWindows(R.id.menu_item_shortcuts);return;}
         if(name.equals("Containers")){openWindows(R.id.menu_item_containers);return;}
         if(name.equals("Settings")){openWindows(R.id.menu_item_settings);return;}
@@ -87,9 +103,68 @@ public class DesktopActivity extends Activity {
     }
     @Override protected void onActivityResult(int r,int result,Intent data){
         super.onActivityResult(r,result,data);
+        if(r==PICK_EXE){if(result==RESULT_OK&&data!=null&&data.getData()!=null){pending=data.getData();install();}return;}
         if(r!=PICK_ANDROID||result!=RESULT_OK||data==null||data.getData()==null)return;
         try{Intent i=new Intent(Intent.ACTION_VIEW);i.setDataAndType(data.getData(),"application/vnd.android.package-archive");i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(i);}
         catch(Exception e){Toast.makeText(this,"Could not open installer",Toast.LENGTH_LONG).show();}
+    }
+
+    void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
+    void install(){
+        if(pending==null)return;
+        if(!RootFS.find(this).isValid()){
+            toast("First time setup. When it finishes, come back and choose the file again.");
+            pending=null;openWindows(R.id.menu_item_containers);return;
+        }
+        if(checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)!=PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE,android.Manifest.permission.READ_EXTERNAL_STORAGE},1);return;
+        }
+        final Uri uri=pending;pending=null;
+        String found=uri.getLastPathSegment();
+        try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
+            if(c!=null&&c.moveToFirst())found=c.getString(0);
+        }catch(Exception e){}
+        if(found==null){toast("Could not read the file name");return;}
+        final String name=new File(found).getName();
+        String low=name.toLowerCase(Locale.ROOT);
+        if(!low.endsWith(".exe")&&!low.endsWith(".msi")){toast("Choose an .exe or .msi file");return;}
+        final ProgressDialog wait=ProgressDialog.show(this,"Installing",name,true,false);
+        new Thread(()->{
+            File dir=new File(AppUtils.DIRECTORY_DOWNLOADS,"Desktop");dir.mkdirs();
+            File out=new File(dir,name);
+            boolean ok=true;
+            try{
+                try(InputStream in=getContentResolver().openInputStream(uri)){
+                    File tmp=new File(dir,name+".part");
+                    try(OutputStream o=new FileOutputStream(tmp)){
+                        byte[] buf=new byte[65536];int n;
+                        while((n=in.read(buf))>0)o.write(buf,0,n);
+                    }
+                    ok=tmp.renameTo(out);
+                }
+            }catch(Exception e){ok=false;}
+            final boolean copied=ok;
+            runOnUiThread(()->{
+                if(!copied){wait.dismiss();toast("Could not copy the file. Check free storage.");return;}
+                ContainerManager manager=new ContainerManager(this);
+                if(!manager.getContainers().isEmpty()){wait.dismiss();run(manager.getContainers().get(0),out);return;}
+                try{
+                    JSONObject data=new JSONObject();data.put("name","Desktop");
+                    manager.createContainerAsync(data,c->{
+                        wait.dismiss();
+                        if(c==null)toast("Setup failed. Check free storage.");else run(c,out);
+                    });
+                }catch(Exception e){wait.dismiss();toast("Setup failed");}
+            });
+        }).start();
+    }
+    void run(Container c,File file){
+        Intent i=new Intent(this,XServerDisplayActivity.class);
+        i.putExtra("container_id",c.id);i.putExtra("exec_path",file.getPath());
+        startActivity(i);
+    }
+    @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){
+        if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)install();else{pending=null;toast("Storage permission is needed");}
     }
 
     class DesktopView extends View {
@@ -102,16 +177,11 @@ public class DesktopActivity extends Activity {
         }
         @Override protected void onDraw(Canvas c){
             super.onDraw(c);float w=getWidth(),h=getHeight();
-            // Windows-inspired blue desktop wallpaper
+            // blue desktop wallpaper
             p.setShader(new LinearGradient(0,0,w,h, new int[]{0xff03152f,0xff0756a5,0xff001a43},null,Shader.TileMode.CLAMP));
             c.drawRect(0,0,w,h,p);p.setShader(null);
-            // bright window panes on right, similar to Windows 10 wallpaper
-            float x=w*.69f,y=h*.48f,ww=w*.25f,hh=h*.18f;
-            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(3));p.setColor(0xff72d9ff);
-            p.setShadowLayer(dp(18),0,0,0xff159fff);
-            c.drawRect(x,y,x+ww,y+hh,p);c.drawRect(x+ww+dp(5),y,x+ww*2+dp(5),y+hh,p);
-            c.drawRect(x,y+hh+dp(5),x+ww,y+hh*2+dp(5),p);c.drawRect(x+ww+dp(5),y+hh+dp(5),x+ww*2+dp(5),y+hh*2+dp(5),p);
-            p.clearShadowLayer();p.setStyle(Paint.Style.FILL);
+            // soft light circles
+            p.setColor(0x2272d9ff);c.drawCircle(w*.85f,h*.62f,w*.38f,p);c.drawCircle(w*.70f,h*.72f,w*.22f,p);
             cellW=w/4f;cellH=Math.max(dp(91),h/6.5f);
             for(int i=0;i<labels.length;i++){
                 int col=i%cols,row=i/cols;float cx=cellW*(col+.5f),top=dp(12)+row*cellH;
@@ -122,7 +192,7 @@ public class DesktopActivity extends Activity {
             }
             // subtle desktop hint
             p.setTextAlign(Paint.Align.LEFT);p.setTextSize(dp(10));p.setColor(0xaaffffff);
-            c.drawText("Powered by Winlator",dp(10),h-dp(10),p);
+            c.drawText("",dp(10),h-dp(10),p);
         }
         @Override public boolean onTouchEvent(android.view.MotionEvent e){
             if(e.getAction()==MotionEvent.ACTION_UP){

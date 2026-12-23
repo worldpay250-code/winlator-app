@@ -17,7 +17,7 @@ jobs:
           s=open(p,encoding='utf-8').read()
           f=re.search(r'\s*<intent-filter>.*?</intent-filter>',s,re.S).group(0)
           s=s.replace(f,'',1)
-          new='<activity android:name="com.winlator.DesktopActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar">'+f+'\n        </activity>\n\n        '
+          new='<activity android:name="com.winlator.DesktopActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar">'+f+'<intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><data android:scheme="content"/><data android:mimeType="application/x-msdownload"/><data android:mimeType="application/x-msdos-program"/><data android:mimeType="application/x-ms-dos-executable"/><data android:mimeType="application/vnd.microsoft.portable-executable"/><data android:mimeType="application/x-msi"/><data android:mimeType="application/octet-stream"/></intent-filter>\n        </activity>\n\n        '
           s=s.replace('<activity android:name="com.winlator.MainActivity"',new+'<activity android:name="com.winlator.MainActivity"',1)
           s=s.replace('<uses-permission android:name="android.permission.INTERNET"/>','<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>')
           open(p,'w',encoding='utf-8').write(s)
