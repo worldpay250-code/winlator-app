@@ -1,0 +1,32 @@
+name: Build APK
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Add desktop
+        run: |
+          python3 - <<'EOF'
+          import re
+          p='app/src/main/AndroidManifest.xml'
+          s=open(p,encoding='utf-8').read()
+          f=re.search(r'\s*<intent-filter>.*?</intent-filter>',s,re.S).group(0)
+          s=s.replace(f,'',1)
+          new='<activity android:name="com.winlator.DesktopActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar">'+f+'\n        </activity>\n\n        '
+          s=s.replace('<activity android:name="com.winlator.MainActivity"',new+'<activity android:name="com.winlator.MainActivity"',1)
+          s=s.replace('<uses-permission android:name="android.permission.INTERNET"/>','<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>')
+          open(p,'w',encoding='utf-8').write(s)
+          p='app/src/main/res/values/strings.xml'
+          s=open(p,encoding='utf-8').read().replace('<string name="app_name">Winlator</string>','<string name="app_name">Desktop</string>')
+          open(p,'w',encoding='utf-8').write(s)
+          EOF
+      - run: chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: app/build/outputs/apk/debug/*.apk
