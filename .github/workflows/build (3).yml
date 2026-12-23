@@ -1,0 +1,37 @@
+name: Build APK
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Add desktop
+        run: |
+          python3 - <<'EOF'
+          import re
+          p='app/src/main/AndroidManifest.xml'
+          s=open(p,encoding='utf-8').read()
+          f=re.search(r'\s*<intent-filter>.*?</intent-filter>',s,re.S).group(0)
+          s=s.replace(f,'',1)
+          new='<activity android:name="com.winlator.DesktopActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar">'+f+'<intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><data android:scheme="content"/><data android:mimeType="application/x-msdownload"/><data android:mimeType="application/x-msdos-program"/><data android:mimeType="application/x-ms-dos-executable"/><data android:mimeType="application/vnd.microsoft.portable-executable"/><data android:mimeType="application/x-msi"/><data android:mimeType="application/octet-stream"/></intent-filter>\n        </activity>\n\n        '
+          s=s.replace('<activity android:name="com.winlator.MainActivity"',new+'<activity android:name="com.winlator.MainActivity"',1)
+          s=s.replace('<uses-permission android:name="android.permission.INTERNET"/>','<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>')
+          open(p,'w',encoding='utf-8').write(s)
+          p='app/src/main/res/values/strings.xml'
+          s=open(p,encoding='utf-8').read().replace('<string name="app_name">Winlator</string>','<string name="app_name">Desktop</string>')
+          open(p,'w',encoding='utf-8').write(s)
+          p='app/src/main/AndroidManifest.xml'
+          s=open(p,encoding='utf-8').read().replace('android:icon="@mipmap/ic_launcher"','android:icon="@drawable/desktop_icon"')
+          open(p,'w',encoding='utf-8').write(s)
+          v='<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"><path android:fillColor="#0756A5" android:pathData="M0,0h108v108h-108z"/><path android:fillColor="#FFFFFF" android:pathData="M22,28h64v42h-64z M48,70h12v10h-12z M36,80h36v6h-36z"/><path android:fillColor="#03152F" android:pathData="M27,33h54v32h-54z"/><path android:fillColor="#72D9FF" android:pathData="M34,40l12,9l-12,9v-6l5,-3l-5,-3z M50,54h16v5h-16z"/></vector>'
+          open('app/src/main/res/drawable/desktop_icon.xml','w',encoding='utf-8').write(v)
+          EOF
+      - run: chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: app/build/outputs/apk/debug/*.apk
